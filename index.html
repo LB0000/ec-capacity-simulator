@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>EC生産キャパシミュレーター</title>
+    <link rel="stylesheet" href="./style.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="app-header">
+        <div>
+          <p class="eyebrow">EC capacity dashboard</p>
+          <h1>EC生産キャパシミュレーター</h1>
+          <p class="lead">販売配分を動かして、LYLYとキャンバスを1日の実務内でどこまで処理できるか確認します。</p>
+        </div>
+        <div class="header-metrics">
+          <div>
+            <span>実働</span>
+            <strong id="headerHours">8時間</strong>
+          </div>
+          <div>
+            <span>印刷機</span>
+            <strong id="headerPrinters">2台</strong>
+          </div>
+          <div>
+            <span>夜勤</span>
+            <strong id="headerNight">なし</strong>
+          </div>
+        </div>
+      </header>
+
+      <section class="dashboard">
+        <article class="result-card" id="printOnlyCard">
+          <div class="card-heading">
+            <span>印刷だけ</span>
+            <button class="info-dot" type="button" aria-label="印刷だけの条件" data-tooltip="機械を限界まで回す想定。ダウンロード、解凍、パネル置き、VersaWorks入力、印刷を含みます。データ作成と発送作業は含みません。">i</button>
+          </div>
+          <strong id="printOnlyCount">0枚</strong>
+          <p id="printOnlyStatus">条件を入力してください</p>
+          <div class="mini-stats">
+            <div><span>使用率</span><b id="printOnlyUsage">0%</b></div>
+            <div><span>余裕/不足</span><b id="printOnlyDelta">0分</b></div>
+          </div>
+          <small id="printOnlyNight" class="night-note">夜勤追加 0枚</small>
+        </article>
+
+        <article class="result-card" id="fullWorkCard">
+          <div class="card-heading">
+            <span>データ作成＋発送作業込み</span>
+            <button class="info-dot" type="button" aria-label="実務込みの条件" data-tooltip="印刷に加えて、LYLY手動/自動データ作成、写真エラー、仕分け、梱包、時計組み立て、送り状発行、エラー対応を含みます。印刷中は別作業できる想定です。">i</button>
+          </div>
+          <strong id="fullWorkCount">0枚</strong>
+          <p id="fullWorkStatus">条件を入力してください</p>
+          <div class="mini-stats">
+            <div><span>使用率</span><b id="fullWorkUsage">0%</b></div>
+            <div><span>余裕/不足</span><b id="fullWorkDelta">0分</b></div>
+          </div>
+          <small id="fullWorkNight" class="night-note">夜勤追加 0枚</small>
+        </article>
+      </section>
+
+      <section class="panel controls-panel">
+        <div class="section-heading">
+          <p class="eyebrow">Inputs</p>
+          <h2>上部条件</h2>
+        </div>
+
+        <div class="control-grid main-controls">
+          <label>
+            総販売枠
+            <input id="totalSales" type="number" min="0" max="1000" step="1" value="20">
+            <span>件/日</span>
+          </label>
+          <label>
+            実働時間
+            <input id="workHours" type="number" min="1" max="24" step="1" value="8">
+            <span>時間</span>
+          </label>
+          <label>
+            印刷機台数
+            <input id="printers" type="number" min="1" max="8" step="1" value="2">
+            <span>台</span>
+            <small id="printerCost" class="cost-note"></small>
+          </label>
+          <label>
+            夜勤時間
+            <input id="nightHours" type="number" min="0" max="16" step="1" value="0">
+            <span>時間</span>
+          </label>
+          <label>
+            夜勤印刷機
+            <input id="nightPrinters" type="number" min="1" max="8" step="1" value="2">
+            <span>台</span>
+          </label>
+        </div>
+
+        <div class="preset-row">
+          <button type="button" data-preset="normal" class="is-active">通常期</button>
+          <button type="button" data-preset="busy">繁盛期</button>
+        </div>
+
+        <div class="allocation-grid">
+          <article>
+            <h3>販売配分</h3>
+            <div class="percent-pair">
+              <label>
+                LYLY
+                <input id="lylyShare" type="number" min="0" max="100" step="1" value="70">
+                <span>%</span>
+                <b id="lylyShareCount">14件</b>
+              </label>
+              <label>
+                キャンバス
+                <input id="canvasShare" type="number" min="0" max="100" step="1" value="30">
+                <span>%</span>
+                <b id="canvasShareCount">6枚</b>
+              </label>
+            </div>
+          </article>
+
+          <article>
+            <h3>LYLYデータ比率</h3>
+            <div class="percent-pair">
+              <label>
+                手動
+                <input id="lylyManualShare" type="number" min="0" max="100" step="1" value="20">
+                <span>%</span>
+                <b id="lylyManualCount">3件</b>
+              </label>
+              <label>
+                自動
+                <input id="lylyAutoShare" type="number" min="0" max="100" step="1" value="80">
+                <span>%</span>
+                <b id="lylyAutoCount">11件</b>
+              </label>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="section-heading">
+          <p class="eyebrow">Product mix</p>
+          <h2>内訳</h2>
+          <p class="section-note">配分%から枚数を自動計算します。各内訳も合計100%になるように調整されます。</p>
+        </div>
+        <div class="mix-grid">
+          <article>
+            <h3>LYLY内訳</h3>
+            <div class="inner-grid four">
+              <label>
+                S
+                <input id="lylySShare" type="number" min="0" max="100" step="1" value="70">
+                <span>%</span>
+                <b id="lylySCount">10件</b>
+              </label>
+              <label>
+                M
+                <input id="lylyMShare" type="number" min="0" max="100" step="1" value="10">
+                <span>%</span>
+                <b id="lylyMCount">1件</b>
+              </label>
+              <label>
+                ブロック
+                <input id="lylyBlockShare" type="number" min="0" max="100" step="1" value="10">
+                <span>%</span>
+                <b id="lylyBlockCount">1件</b>
+              </label>
+              <label>
+                時計
+                <input id="lylyClockShare" type="number" min="0" max="100" step="1" value="10">
+                <span>%</span>
+                <b id="lylyClockCount">2件</b>
+              </label>
+            </div>
+          </article>
+
+          <article>
+            <h3>キャンバス内訳</h3>
+            <div class="inner-grid two">
+              <label>
+                M
+                <input id="canvasMShare" type="number" min="0" max="100" step="1" value="70">
+                <span>%</span>
+                <b id="canvasMCount">4枚</b>
+              </label>
+              <label>
+                L
+                <input id="canvasLShare" type="number" min="0" max="100" step="1" value="30">
+                <span>%</span>
+                <b id="canvasLCount">2枚</b>
+              </label>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <details class="panel toggle-section">
+        <summary>詳細条件</summary>
+        <div class="detail-grid">
+          <label>
+            写真エラー
+            <input id="photoErrors" type="number" min="0" max="200" step="1" value="0">
+            <span>件</span>
+          </label>
+          <label>
+            再修正
+            <input id="reFixes" type="number" min="0" max="200" step="1" value="0">
+            <span>件</span>
+          </label>
+          <label>
+            Shopify送り状エラー
+            <input id="shopifySlipErrors" type="number" min="0" max="200" step="1" value="0">
+            <span>件</span>
+          </label>
+          <label>
+            ギフトモール送り状エラー
+            <input id="giftmallSlipErrors" type="number" min="0" max="200" step="1" value="0">
+            <span>件</span>
+          </label>
+          <label>
+            CSVエラー
+            <input id="csvErrors" type="number" min="0" max="200" step="1" value="0">
+            <span>件</span>
+          </label>
+        </div>
+        <div id="detailSummary" class="detail-summary"></div>
+      </details>
+
+      <details class="panel toggle-section">
+        <summary>LYLY実績平均</summary>
+        <div id="baselineRows" class="baseline-grid"></div>
+      </details>
+
+      <details class="panel toggle-section">
+        <summary>商品別の単独上限</summary>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>商品</th>
+                <th>1サイクル</th>
+                <th>2台同時</th>
+                <th>所要分</th>
+                <th>8時間目安</th>
+                <th>夜勤込み</th>
+              </tr>
+            </thead>
+            <tbody id="productRows"></tbody>
+          </table>
+        </div>
+      </details>
+
+      <details class="panel toggle-section">
+        <summary>時間の内訳</summary>
+        <div class="section-note">現場確認で時間が変わった場合は、ここを変更すると上の判定にも反映されます。</div>
+        <div class="time-settings">
+          <article>
+            <h3>印刷</h3>
+            <div class="detail-grid compact">
+              <label>
+                LYLY段取り（DL/解凍・USB/手動DL・パネル置き・VersaWorks入力）
+                <input id="lylyPrepMinutes" type="number" min="0" max="999" step="1" value="22">
+                <span>分/台</span>
+              </label>
+              <label>
+                キャンバス段取り（DL/解凍・パネル置き・VersaWorks入力）
+                <input id="canvasPrepMinutes" type="number" min="0" max="999" step="1" value="21">
+                <span>分/台</span>
+              </label>
+              <label>
+                LYLY S印刷
+                <input id="lylySPrintMinutes" type="number" min="0" max="999" step="1" value="35">
+                <span>分</span>
+              </label>
+              <label>
+                LYLYその他印刷
+                <input id="lylyOtherPrintMinutes" type="number" min="0" max="999" step="1" value="20">
+                <span>分</span>
+              </label>
+              <label>
+                キャンバス印刷
+                <input id="canvasPrintMinutes" type="number" min="0" max="999" step="1" value="10">
+                <span>分</span>
+              </label>
+            </div>
+          </article>
+
+          <article>
+            <h3>データ作成</h3>
+            <div class="detail-grid compact">
+              <label>
+                手動データ
+                <input id="manualDataMinutes" type="number" min="0" max="999" step="1" value="4">
+                <span>分/件</span>
+              </label>
+              <label>
+                手動納品
+                <input id="manualDeliveryMinutes" type="number" min="0" max="999" step="1" value="6">
+                <span>分</span>
+              </label>
+              <label>
+                自動仕分け
+                <input id="autoDataMinutes" type="number" min="0" max="999" step="1" value="0.5">
+                <span>分/件</span>
+              </label>
+              <label>
+                自動DL
+                <input id="autoDownloadMinutes" type="number" min="0" max="999" step="1" value="3">
+                <span>分</span>
+              </label>
+              <label>
+                写真エラー
+                <input id="photoErrorMinutes" type="number" min="0" max="999" step="1" value="5">
+                <span>分/件</span>
+              </label>
+              <label>
+                再修正
+                <input id="refixMinutes" type="number" min="0" max="999" step="1" value="2">
+                <span>分/件</span>
+              </label>
+            </div>
+          </article>
+
+          <article>
+            <h3>発送作業</h3>
+            <div class="detail-grid compact">
+              <label>
+                仕分け
+                <input id="sortingMinutes" type="number" min="0" max="999" step="1" value="20">
+                <span>分/30件</span>
+              </label>
+              <label>
+                梱包
+                <input id="packingMinutes" type="number" min="0" max="999" step="1" value="30">
+                <span>分/30件</span>
+              </label>
+              <label>
+                時計組み立て
+                <input id="clockAssemblyMinutes" type="number" min="0" max="999" step="1" value="50">
+                <span>分/10件</span>
+              </label>
+              <label>
+                送り状固定
+                <input id="slipBaseMinutes" type="number" min="0" max="999" step="1" value="11">
+                <span>分/日</span>
+              </label>
+              <label>
+                送り状エラー
+                <input id="slipErrorMinutes" type="number" min="0" max="999" step="1" value="2">
+                <span>分/件</span>
+              </label>
+              <label>
+                CSVエラー
+                <input id="csvErrorMinutes" type="number" min="0" max="999" step="1" value="1">
+                <span>分/件</span>
+              </label>
+            </div>
+          </article>
+        </div>
+        <div id="breakdown" class="breakdown-list"></div>
+      </details>
+    </main>
+
+    <script src="./script.js"></script>
+  </body>
+</html>
