@@ -18,6 +18,21 @@ const lylyBaseline = [
   { month: "2026年6月", total: 279, days: 23 },
 ];
 
+// === 計算モデル（2026-06-27改訂）======================================
+// 確定前提（代表ゴールシーク）:
+//  - 作業者は1人。段取り・データ作成・梱包・発送をすべて1人で直列に行う。
+//  - 印刷機が刷っている間、人は手が空く（印刷＝機械時間、人は並列で別作業可）。
+//  - 2台は別商品を同時に刷れる（機械作業は2台に分散＝並列）。
+// よって「機械の時間」と「人の時間」を別リソースとして持ち、両方が
+// 実働時間(workMinutes)に収まるかで可否を判定する。律速はその高い方。
+//  - machineBlock = 段取り(機械占有:パネル置き/VersaWorks入力等) + 印刷
+//      → 2台並列なので makespan = 総機械作業 ÷ 台数（1サイクル未満には割れない）
+//  - 人の時間 = 段取り(人の手) + データ作成 + 発送作業
+//      （段取りは機械占有と人作業の両方に現れる＝同一イベントが両リソースを占有）
+// 近似: 段取りは1人が捌くため、機械稼働率が高いと段取り待ちが起こりうる。
+//       機械に余裕がある通常域では成立。機械律速に近づいたら注記で警告。
+// =====================================================================
+
 const state = {
   lastPair: {},
 };
@@ -168,72 +183,46 @@ function getInputs() {
   };
 }
 
-function cycleMinutes(product, printerCount, settings) {
-  return settings[product.prepKey] * printerCount + settings[product.printKey];
+// --- リソース別の所要時間 -------------------------------------------
+
+function cyclesFor(count, perCycle) {
+  if (perCycle <= 0) return 0;
+  return Math.ceil(count / perCycle);
 }
 
-function timeForCount(product, count, printerCount, settings) {
-  const batchSize = product.perCycle * printerCount;
-  const cycles = Math.ceil(count / batchSize);
-  const cycle = cycleMinutes(product, printerCount, settings);
-  return {
-    cycles,
-    minutes: cycle > 0 ? cycles * cycle : 0,
-  };
+// 機械が占有される時間（段取り＝機械での設定 ＋ 印刷）。1台ぶん。
+function machineBlock(product, settings) {
+  return settings[product.prepKey] + settings[product.printKey];
 }
 
-function timeForMix(mix, printerCount, settings) {
-  const rows = Object.entries(mix).map(([id, count]) => {
+// 段取りのうち人が手を動かす時間（＝段取り時間。印刷本番は人は不要）。
+function prepLabor(product, settings) {
+  return settings[product.prepKey];
+}
+
+// mix（id→件数）の総機械作業時間と、最大1サイクルブロック。
+function mixMachineMinutes(mix, settings) {
+  let total = 0;
+  let maxBlock = 0;
+  Object.entries(mix).forEach(([id, count]) => {
+    if (!count) return;
     const product = productById(id);
-    return { product, count, ...timeForCount(product, count, printerCount, settings) };
+    const block = machineBlock(product, settings);
+    total += cyclesFor(count, product.perCycle) * block;
+    if (block > maxBlock) maxBlock = block;
   });
-  return {
-    rows,
-    count: rows.reduce((sum, row) => sum + row.count, 0),
-    cycles: rows.reduce((sum, row) => sum + row.cycles, 0),
-    minutes: rows.reduce((sum, row) => sum + row.minutes, 0),
-  };
+  return { total, maxBlock };
 }
 
-function canvasCapacityForMix(availableMinutes, printerCount, mix, settings) {
-  const desired = timeForMix(mix, printerCount, settings);
-  if (desired.minutes <= availableMinutes) {
-    return {
-      total: desired.count,
-      m: mix["canvas-m"] || 0,
-      l: mix["canvas-l"] || 0,
-      desiredTotal: desired.count,
-      desiredMinutes: desired.minutes,
-      usedMinutes: desired.minutes,
-      shortage: 0,
-      shortageMinutes: 0,
-      fits: true,
-    };
-  }
-
-  const totalDesired = Math.max(1, desired.count);
-  const mMinutes = availableMinutes * ((mix["canvas-m"] || 0) / totalDesired);
-  const lMinutes = availableMinutes * ((mix["canvas-l"] || 0) / totalDesired);
-  const m = Math.min(capacityFor(productById("canvas-m"), mMinutes, printerCount, settings).count, mix["canvas-m"] || 0);
-  const l = Math.min(capacityFor(productById("canvas-l"), lMinutes, printerCount, settings).count, mix["canvas-l"] || 0);
-  return {
-    total: m + l,
-    m,
-    l,
-    desiredTotal: desired.count,
-    desiredMinutes: desired.minutes,
-    usedMinutes: availableMinutes,
-    shortage: desired.count - (m + l),
-    shortageMinutes: Math.max(0, desired.minutes - availableMinutes),
-    fits: false,
-  };
-}
-
-function capacityFor(product, availableMinutes, printerCount, settings) {
-  const cycle = cycleMinutes(product, printerCount, settings);
-  if (cycle <= 0) return { cycles: 0, count: 0, cycleMinutes: 0 };
-  const cycles = Math.floor(availableMinutes / cycle);
-  return { cycles, count: cycles * product.perCycle * printerCount, cycleMinutes: cycle };
+// mix の段取り（人の手）合計時間。
+function mixPrepLabor(mix, settings) {
+  let total = 0;
+  Object.entries(mix).forEach(([id, count]) => {
+    if (!count) return;
+    const product = productById(id);
+    total += cyclesFor(count, product.perCycle) * prepLabor(product, settings);
+  });
+  return total;
 }
 
 function dataPrepMinutes(inputs) {
@@ -254,43 +243,133 @@ function shippingMinutes(inputs) {
   return { sorting, packing, clockAssembly, slips, total: sorting + packing + clockAssembly + slips };
 }
 
-function calculatePlan(inputs, mode) {
-  const lyly = timeForMix(inputs.lylyMix, inputs.printers, inputs.settings);
+// 1日の機械単独上限（参考用・商品別表）。1台あたり。
+function capacityFor(product, availableMinutes, settings) {
+  const block = machineBlock(product, settings);
+  if (block <= 0) return { cycles: 0, count: 0, cycleMinutes: 0 };
+  const cycles = Math.floor(availableMinutes / block);
+  return { cycles, count: cycles * product.perCycle, cycleMinutes: block };
+}
+
+// 余力をキャンバス1枚あたりの限界時間で枚数換算する。
+function marginalCanvasPerPiece(inputs) {
+  const canvas = productById("canvas-m");
+  const machinePerPiece = machineBlock(canvas, inputs.settings) / canvas.perCycle / inputs.printers;
+  const prepPerPiece = prepLabor(canvas, inputs.settings) / canvas.perCycle;
+  const dataPerPiece = inputs.settings.autoDataMinutes; // キャンバスは自動データ扱い
+  const shipPerPiece = (inputs.settings.sortingMinutes + inputs.settings.packingMinutes) / 30;
+  return {
+    machine: machinePerPiece,
+    human: prepPerPiece + dataPerPiece + shipPerPiece,
+  };
+}
+
+function calculatePlan(inputs) {
+  const allMix = { ...inputs.lylyMix, ...inputs.canvasMix };
+
+  // 機械（2台並列）
+  const machine = mixMachineMinutes(allMix, inputs.settings);
+  const machineMakespan = Math.max(machine.total / inputs.printers, machine.maxBlock);
+
+  // 人（1人・直列）
+  const prepLaborMin = mixPrepLabor(allMix, inputs.settings);
   const prep = dataPrepMinutes(inputs);
   const shipping = shippingMinutes(inputs);
-  const extra = mode === "full" ? prep.total + shipping.total : 0;
-  const available = Math.max(0, inputs.workMinutes - lyly.minutes - extra);
-  const canvas = canvasCapacityForMix(available, inputs.printers, inputs.canvasMix, inputs.settings);
-  const nightCanvas = canvasCapacityForMix(inputs.nightMinutes, inputs.nightPrinters, inputs.canvasMix, inputs.settings);
-  const used = lyly.minutes + extra + canvas.usedMinutes;
-  const usage = inputs.workMinutes ? Math.round((used / inputs.workMinutes) * 100) : 0;
-  const spare = inputs.workMinutes - lyly.minutes - extra - canvas.desiredMinutes;
+  const humanMinutes = prepLaborMin + prep.total + shipping.total;
 
-  return { lyly, prep, shipping, available, canvas, nightCanvas, usage, spare };
+  const machineUsage = inputs.workMinutes ? machineMakespan / inputs.workMinutes : 0;
+  const humanUsage = inputs.workMinutes ? humanMinutes / inputs.workMinutes : 0;
+  const binding = machineMakespan >= humanMinutes ? "machine" : "human";
+  const machineFits = machineMakespan <= inputs.workMinutes;
+  const humanFits = humanMinutes <= inputs.workMinutes;
+  const feasible = machineFits && humanFits;
+
+  const spareMachine = inputs.workMinutes - machineMakespan;
+  const spareHuman = inputs.workMinutes - humanMinutes;
+
+  // 余力 → 追加で刷れるキャンバス枚数（律速側で頭打ち）
+  const per = marginalCanvasPerPiece(inputs);
+  const addByMachine = per.machine > 0 ? Math.floor(Math.max(0, spareMachine) / per.machine) : Infinity;
+  const addByHuman = per.human > 0 ? Math.floor(Math.max(0, spareHuman) / per.human) : Infinity;
+  const addableCanvas = feasible ? Math.max(0, Math.min(addByMachine, addByHuman)) : 0;
+
+  // 夜勤（機械のみ・段取り済み前提）の追加キャンバス印刷上限（参考）
+  const nightBlock = machineBlock(productById("canvas-m"), inputs.settings);
+  const nightCanvas = nightBlock > 0
+    ? Math.floor(inputs.nightMinutes / nightBlock) * productById("canvas-m").perCycle * inputs.nightPrinters
+    : 0;
+
+  return {
+    machine,
+    machineMakespan,
+    machineUsage,
+    machineFits,
+    spareMachine,
+    prepLaborMin,
+    prep,
+    shipping,
+    humanMinutes,
+    humanUsage,
+    humanFits,
+    spareHuman,
+    binding,
+    feasible,
+    addableCanvas,
+    nightCanvas,
+  };
 }
 
-function statusText(plan) {
-  if (plan.canvas.desiredTotal === 0) return "キャンバス未入力";
-  if (plan.canvas.fits) return `OK / 余裕 ${formatMinutes(Math.max(0, plan.spare))}`;
-  return `不足 ${plan.canvas.shortage}枚・${formatMinutes(plan.canvas.shortageMinutes)}`;
+// --- 描画 ------------------------------------------------------------
+
+function renderVerdict(plan) {
+  const banner = $("#verdictBanner");
+  if (!banner) return;
+  const bindUsage = Math.round((plan.binding === "machine" ? plan.machineUsage : plan.humanUsage) * 100);
+  const bindName = plan.binding === "machine" ? "印刷機" : "人(1人)";
+  banner.classList.toggle("is-ok", plan.feasible);
+  banner.classList.toggle("is-short", !plan.feasible);
+  if (plan.feasible) {
+    banner.textContent = `この配分は1日に収まります。ボトルネックは ${bindName}（使用率 ${bindUsage}%）。`;
+  } else {
+    const over = !plan.machineFits && !plan.humanFits
+      ? "印刷機・人 ともに"
+      : (!plan.machineFits ? "印刷機が" : "人(1人)が");
+    banner.textContent = `この配分は1日に収まりません。${over} 超過しています（律速 ${bindName} ${bindUsage}%）。`;
+  }
 }
 
-function renderCards(inputs) {
-  const printOnly = calculatePlan(inputs, "print");
-  const full = calculatePlan(inputs, "full");
-  renderResultCard("printOnly", printOnly, inputs);
-  renderResultCard("fullWork", full, inputs);
-}
-
-function renderResultCard(prefix, plan, inputs) {
+function renderCard(prefix, usage, fits, spareMinutes, busyMinutes, nightText) {
   const card = $(`#${prefix}Card`);
-  card.classList.toggle("is-ok", plan.canvas.fits);
-  card.classList.toggle("is-short", !plan.canvas.fits);
-  $(`#${prefix}Count`).textContent = `${plan.canvas.total}枚`;
-  $(`#${prefix}Status`).textContent = statusText(plan);
-  $(`#${prefix}Usage`).textContent = `${Math.min(999, Math.max(0, plan.usage))}%`;
-  $(`#${prefix}Delta`).textContent = plan.canvas.fits ? `+${formatMinutes(Math.max(0, plan.spare))}` : `-${formatMinutes(plan.canvas.shortageMinutes)}`;
-  $(`#${prefix}Night`).textContent = inputs.nightMinutes > 0 ? `夜勤追加 ${plan.nightCanvas.total}枚` : "夜勤追加 0枚";
+  card.classList.toggle("is-ok", fits);
+  card.classList.toggle("is-short", !fits);
+  $(`#${prefix}Count`).textContent = `${Math.min(999, Math.round(usage * 100))}%`;
+  $(`#${prefix}Status`).textContent = fits
+    ? `収まる / 余裕 ${formatMinutes(Math.max(0, spareMinutes))}`
+    : `超過 ${formatMinutes(Math.abs(spareMinutes))}`;
+  $(`#${prefix}Usage`).textContent = formatMinutes(busyMinutes);
+  $(`#${prefix}Delta`).textContent = fits
+    ? `+${formatMinutes(Math.max(0, spareMinutes))}`
+    : `-${formatMinutes(Math.abs(spareMinutes))}`;
+  $(`#${prefix}Night`).textContent = nightText;
+}
+
+function renderCards(plan, inputs) {
+  renderCard(
+    "printOnly",
+    plan.machineUsage,
+    plan.machineFits,
+    plan.spareMachine,
+    plan.machineMakespan,
+    inputs.nightMinutes > 0 ? `夜勤追加 ${plan.nightCanvas}枚` : "夜勤追加 0枚",
+  );
+  renderCard(
+    "fullWork",
+    plan.humanUsage,
+    plan.humanFits,
+    plan.spareHuman,
+    plan.humanMinutes,
+    plan.feasible ? `余力でキャンバス +${plan.addableCanvas}枚` : "余力なし",
+  );
 }
 
 function renderInputs(inputs) {
@@ -341,32 +420,30 @@ function renderBaseline() {
 
 function renderProductRows(inputs) {
   $("#productRows").innerHTML = products.map((product) => {
-    const day = capacityFor(product, inputs.workMinutes, inputs.printers, inputs.settings);
-    const night = capacityFor(product, inputs.nightMinutes, inputs.nightPrinters, inputs.settings);
+    const day = capacityFor(product, inputs.workMinutes, inputs.settings);
+    const night = capacityFor(product, inputs.nightMinutes, inputs.settings);
     return `
       <tr>
         <td>${product.brand} ${product.name}</td>
         <td>${product.perCycle}件</td>
         <td>${product.perCycle * inputs.printers}件</td>
         <td>${formatMinutes(day.cycleMinutes)}</td>
-        <td>${day.count}件</td>
-        <td>${day.count + night.count}件</td>
+        <td>${day.count * inputs.printers}件</td>
+        <td>${(day.count + night.count) * inputs.printers}件</td>
       </tr>
     `;
   }).join("");
 }
 
-function renderBreakdown(inputs) {
-  const print = calculatePlan(inputs, "print");
-  const full = calculatePlan(inputs, "full");
+function renderBreakdown(plan, inputs) {
   const rows = [
-    ["LYLY印刷枠", print.lyly.minutes],
-    ["キャンバス希望印刷枠", print.canvas.desiredMinutes],
-    ["データ作成", full.prep.total],
-    ["発送作業", full.shipping.total],
+    ["機械タイムライン（2台並列・段取り＋印刷）", plan.machineMakespan, "machine"],
+    ["人：段取り", plan.prepLaborMin, "human"],
+    ["人：データ作成", plan.prep.total, "human"],
+    ["人：発送作業", plan.shipping.total, "human"],
   ];
-  $("#breakdown").innerHTML = rows.map(([label, value]) => `
-    <div class="breakdown-item">
+  $("#breakdown").innerHTML = rows.map(([label, value, kind]) => `
+    <div class="breakdown-item ${kind}">
       <div><span>${label}</span><strong>${formatMinutes(value)}</strong></div>
       <div class="bar"><span style="width:${Math.min(100, Math.round(value / inputs.workMinutes * 100))}%"></span></div>
     </div>
@@ -375,12 +452,14 @@ function renderBreakdown(inputs) {
 
 function render() {
   const inputs = getInputs();
+  const plan = calculatePlan(inputs);
   renderInputs(inputs);
-  renderCards(inputs);
+  renderVerdict(plan);
+  renderCards(plan, inputs);
   renderDetails(inputs);
   renderBaseline();
   renderProductRows(inputs);
-  renderBreakdown(inputs);
+  renderBreakdown(plan, inputs);
 }
 
 [

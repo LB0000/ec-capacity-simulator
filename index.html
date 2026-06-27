@@ -12,7 +12,7 @@
         <div>
           <p class="eyebrow">EC capacity dashboard</p>
           <h1>EC生産キャパシミュレーター</h1>
-          <p class="lead">販売配分を動かして、LYLYとキャンバスを1日の実務内でどこまで処理できるか確認します。</p>
+          <p class="lead">販売配分を動かして、機械（2台並列）と人（1人）の両方が1日に収まるか確認します。律速＝高い方。</p>
         </div>
         <div class="header-metrics">
           <div>
@@ -30,16 +30,18 @@
         </div>
       </header>
 
+      <p id="verdictBanner" class="verdict-banner">条件を入力してください</p>
+
       <section class="dashboard">
         <article class="result-card" id="printOnlyCard">
           <div class="card-heading">
-            <span>印刷だけ</span>
-            <button class="info-dot" type="button" aria-label="印刷だけの条件" data-tooltip="機械を限界まで回す想定。ダウンロード、解凍、パネル置き、VersaWorks入力、印刷を含みます。データ作成と発送作業は含みません。">i</button>
+            <span>機械（2台並列）</span>
+            <button class="info-dot" type="button" aria-label="機械の条件" data-tooltip="2台が別商品を同時に刷れる前提。段取り(パネル置き/VersaWorks入力)＋印刷の総作業を台数で割った所要時間。印刷本番中は人の手は不要。">i</button>
           </div>
-          <strong id="printOnlyCount">0枚</strong>
+          <strong id="printOnlyCount">0%</strong>
           <p id="printOnlyStatus">条件を入力してください</p>
           <div class="mini-stats">
-            <div><span>使用率</span><b id="printOnlyUsage">0%</b></div>
+            <div><span>占有時間</span><b id="printOnlyUsage">0分</b></div>
             <div><span>余裕/不足</span><b id="printOnlyDelta">0分</b></div>
           </div>
           <small id="printOnlyNight" class="night-note">夜勤追加 0枚</small>
@@ -47,16 +49,16 @@
 
         <article class="result-card" id="fullWorkCard">
           <div class="card-heading">
-            <span>データ作成＋発送作業込み</span>
-            <button class="info-dot" type="button" aria-label="実務込みの条件" data-tooltip="印刷に加えて、LYLY手動/自動データ作成、写真エラー、仕分け、梱包、時計組み立て、送り状発行、エラー対応を含みます。印刷中は別作業できる想定です。">i</button>
+            <span>人（1人・段取り＋データ＋発送）</span>
+            <button class="info-dot" type="button" aria-label="人の条件" data-tooltip="作業者1人。段取り(人の手)＋データ作成＋仕分け/梱包/時計組み立て/送り状を直列で行う時間。印刷中は手が空くので印刷時間は含めない。">i</button>
           </div>
-          <strong id="fullWorkCount">0枚</strong>
+          <strong id="fullWorkCount">0%</strong>
           <p id="fullWorkStatus">条件を入力してください</p>
           <div class="mini-stats">
-            <div><span>使用率</span><b id="fullWorkUsage">0%</b></div>
+            <div><span>作業時間</span><b id="fullWorkUsage">0分</b></div>
             <div><span>余裕/不足</span><b id="fullWorkDelta">0分</b></div>
           </div>
-          <small id="fullWorkNight" class="night-note">夜勤追加 0枚</small>
+          <small id="fullWorkNight" class="night-note">余力なし</small>
         </article>
       </section>
 

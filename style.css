@@ -446,6 +446,35 @@ td {
   background: var(--navy-2);
 }
 
+.breakdown-item.machine .bar span {
+  background: var(--navy-2);
+}
+
+.breakdown-item.human .bar span {
+  background: #c2410c;
+}
+
+.verdict-banner {
+  margin: 0 0 16px;
+  padding: 14px 18px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #fff;
+  font-weight: 900;
+  color: var(--ink);
+}
+
+.verdict-banner.is-ok {
+  background: var(--ok-bg);
+  border-color: #b8d8ef;
+}
+
+.verdict-banner.is-short {
+  background: var(--warn-bg);
+  border-color: #f0c4a0;
+  color: var(--danger);
+}
+
 @media (max-width: 980px) {
   .dashboard,
   .allocation-grid,
